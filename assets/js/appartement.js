@@ -1,4 +1,4 @@
-/* Page d'un logement : présentation, calendrier, calcul du prix, demande WhatsApp. */
+/* Page d'un logement : présentation, calendrier, demande de prix sur WhatsApp. */
 (function () {
   var S = window.SITE, u = window.U;
   u.initPage();
@@ -17,11 +17,13 @@
     offre: (q.get("offre") === "longue" && aLongue) || !aCourte ? "longue" : "courte",
     debut: null, fin: null,
     voyageurs: Math.min(+q.get("voyageurs") || Math.min(2, bien.voyageurs), bien.voyageurs),
+    mois: +q.get("mois") || 1,
     erreur: ""
   };
   // Dates reçues depuis la recherche de l'accueil, gardées seulement si la période est libre.
   var qa = q.get("arrivee"), qd = q.get("depart");
-  if (qa && qd && qa >= u.aujourdhui() && qd > qa && u.periodeLibre(bien, qa, qd) && u.nuits(qa, qd) >= (bien.minNuits || 1)) { etat.debut = qa; etat.fin = qd; }
+  if (qa && qd && qa >= u.aujourdhui() && qd > qa && u.periodeLibre(bien, qa, qd) && u.nuits(qa, qd) >= S.minCourt) { etat.debut = qa; etat.fin = qd; }
+  var arriveeLongue = qa && qa >= u.aujourdhui() ? qa : "";
 
   /* ---------- En-tête du logement ---------- */
   var surface = bien.surface ? bien.surface + " m²" : "";
@@ -33,6 +35,10 @@
     "<span>" + u.icone("pin") + "Adidogomé, Lomé</span><span>" + u.esc(bien.type) + "</span><span>" + u.esc(bien.etage) + "</span>" + (surface ? "<span>" + surface + "</span>" : "") + "<span>" + bien.voyageurs + " personnes max</span>";
   document.getElementById("resume").textContent = bien.resume;
   document.getElementById("wa-flottant").href = u.lienWhatsApp("Bonjour, j'ai une question sur le logement « " + bien.nom + " ».");
+  var waPrix = document.getElementById("wa-prix");
+  waPrix.href = u.lienWhatsApp("Bonjour, quel est le prix de l'" + bien.nom + " (" + bien.type + ") à Adidogomé ?");
+  waPrix.target = "_blank"; waPrix.rel = "noopener";
+  document.getElementById("lien-itineraire").href = "https://www.google.com/maps/dir/?api=1&destination=" + S.immeuble.lat + "," + S.immeuble.lon;
 
   /* ---------- Galerie : 5 photos en tête, toutes les photos dans la visionneuse ---------- */
   var ph = bien.photos || [], choix = (bien.galerie || [0, 1, 2, 3, 4]).filter(function (i) { return ph[i]; });
@@ -110,29 +116,13 @@
     var e = u.EQUIPEMENTS[k]; return e ? "<li>" + u.icone(e.i) + u.esc(e.t) + "</li>" : "";
   }).join("");
 
-  /* ---------- Tableau des tarifs ---------- */
-  var p = bien.prix, lignes = [];
-  if (aCourte) {
-    lignes.push(["Nuit", p.nuit, "Dès " + (bien.minNuits || 1) + " nuits"]);
-    if (p.semaine) lignes.push(["Semaine (7 nuits)", p.semaine, "Soit " + u.fcfa(p.semaine / 7) + " la nuit"]);
-    if (p.mois) lignes.push(["Mois meublé (30 nuits)", p.mois, "Soit " + u.fcfa(p.mois / 30) + " la nuit"]);
-    if (p.menage) lignes.push(["Ménage de fin de séjour", p.menage, "Une fois par séjour"]);
-  }
-  if (aLongue) {
-    lignes.push(["Loyer à l'année (par mois)", p.loyer, "Bail longue durée"]);
-    if (p.caution) lignes.push(["Caution", p.caution, "Rendue en fin de bail"]);
-  }
-  document.getElementById("tarifs").innerHTML = "<thead><tr><th>Formule</th><th>Prix</th></tr></thead><tbody>" + lignes.map(function (l) {
-    return "<tr><td>" + l[0] + "<small>" + l[2] + "</small></td><td><strong>" + u.fcfa(l[1]) + "</strong><small>" + u.euros(l[1]) + "</small></td></tr>";
-  }).join("") + "</tbody>";
-
   var regles = [];
-  if (aCourte) {
-    regles.push("Arrivée à partir de " + S.arrivee + ", départ avant " + S.depart + ".");
-    regles.push("Séjour de " + (bien.minNuits || 1) + " nuits minimum.");
-    regles.push("Acompte de " + S.acomptePourcent + " % pour confirmer, solde à l'arrivée.");
-  }
-  if (aLongue) regles.push("À l'année : bail écrit, caution de " + u.fcfa(p.caution || 0) + (bien.libreLe ? ", libre à partir du " + u.dateLongue(bien.libreLe) : "") + ".");
+  if (aCourte) regles.push("Court séjour : " + S.minCourt + " jours minimum.");
+  if (aLongue) regles.push("Long séjour : à partir de " + S.minLong + " mois" + (bien.libreLe ? ", libre à partir du " + u.dateLongue(bien.libreLe) : "") + ".");
+  regles.push("Arrivée à partir de " + S.arrivee + ", départ avant " + S.depart + ".");
+  regles.push("Acompte de " + S.acomptePourcent + " % pour confirmer, solde à l'arrivée.");
+  regles.push("Paiement par " + S.paiement + " : " + S.devises + " acceptés. Pas de virement bancaire.");
+  if (bien.equipements.indexOf("ascenseur") > -1) regles.push("Immeuble avec ascenseur.");
   regles.push("Accueil et remise des clés par notre équipe sur place.");
   document.getElementById("regles").innerHTML = regles.map(function (r) { return "<li>" + u.icone("check") + "<span>" + u.esc(r) + "</span></li>"; }).join("");
 
@@ -158,41 +148,39 @@
   /* ---------- Carte de réservation ---------- */
   var zone = document.getElementById("carte-resa");
 
-  function htmlCourte() {
-    var h = '<p class="resa-prix">' + u.fcfa(p.nuit) + " <small>/ nuit</small></p><p class=\"resa-eur\">" + u.euros(p.nuit) + " · tarifs dégressifs à la semaine et au mois</p>";
+  function enTeteResa(sousTitre) {
+    var h = '<p class="resa-prix">Prix sur demande</p><p class="resa-eur">' + sousTitre + "</p>";
     if (bien.inclus && bien.inclus.length) h += '<p class="note" style="margin:-8px 0 14px">Compris : ' + bien.inclus.map(u.esc).join(", ") + ".</p>";
+    return h;
+  }
+
+  function htmlCourte() {
+    var h = enTeteResa("Court séjour, à partir de " + S.minCourt + " jours");
     h += '<div class="dates"><button type="button" data-dates><small>Arrivée</small>' + (etat.debut ? "<strong>" + u.dateCourte(etat.debut) + "</strong>" : '<span class="vide-date">Ajouter</span>') + "</button>" +
       '<button type="button" data-dates><small>Départ</small>' + (etat.fin ? "<strong>" + u.dateCourte(etat.fin) + "</strong>" : '<span class="vide-date">Ajouter</span>') + "</button></div>";
     h += '<div class="champ-resa"><label for="voy">Voyageurs</label><select id="voy">';
     for (var i = 1; i <= bien.voyageurs; i++) h += '<option value="' + i + '"' + (i === etat.voyageurs ? " selected" : "") + ">" + i + " voyageur" + (i > 1 ? "s" : "") + "</option>";
     h += "</select></div>";
     h += '<div class="champ-resa"><label for="prenom">Votre prénom</label><input id="prenom" autocomplete="given-name" placeholder="Pour personnaliser la demande"></div>';
-    h += '<button class="btn btn-principal btn-large" type="button" id="envoyer">' + u.icone("message") + (etat.debut && etat.fin ? "Demander sur WhatsApp" : "Choisir mes dates") + "</button>";
+    h += '<button class="btn btn-principal btn-large" type="button" id="envoyer">' + u.icone("message") + (etat.debut && etat.fin ? "Demander le prix sur WhatsApp" : "Choisir mes dates") + "</button>";
     if (etat.erreur) h += '<p class="erreur" role="alert">' + u.esc(etat.erreur) + "</p>";
-    if (etat.debut && etat.fin) {
-      var d = u.devis(bien, etat.debut, etat.fin);
-      h += '<div class="detail-prix">' +
-        "<div><span>" + u.fcfa(d.parNuit) + " × " + d.nuits + " nuits <small>(" + d.formule.toLowerCase() + ")</small></span><span>" + u.fcfa(d.hebergement) + "</span></div>" +
-        (d.economie ? '<div class="eco"><span>Économie vs tarif nuit</span><span>−' + u.fcfa(d.economie) + "</span></div>" : "") +
-        (d.menage ? "<div><span>Ménage de fin de séjour</span><span>" + u.fcfa(d.menage) + "</span></div>" : "") +
-        '<div class="total"><span>Total</span><span>' + u.fcfa(d.total) + "</span></div>" +
-        '<div class="acompte"><span>' + u.euros(d.total) + "</span><span></span></div>" +
-        '<div class="acompte"><span>Acompte pour confirmer (' + S.acomptePourcent + " %)</span><span>" + u.fcfa(d.acompte) + "</span></div></div>";
-    }
-    h += '<p class="rassure-mini">Aucun paiement maintenant. Nous confirmons d\'abord la disponibilité.</p>';
+    h += '<p class="rassure-mini">Aucun paiement maintenant. Nous vous répondons avec la disponibilité et le prix.</p>';
     return h;
   }
 
   function htmlLongue() {
-    var h = '<p class="resa-prix">' + u.fcfa(p.loyer) + " <small>/ mois</small></p><p class=\"resa-eur\">" + u.euros(p.loyer) + " · caution " + u.fcfa(p.caution || 0) + "</p>";
+    var h = enTeteResa("Long séjour, à partir de " + S.minLong + " mois");
     var libre = !bien.libreLe || bien.libreLe <= u.aujourdhui();
     h += '<p class="dispo ' + (libre ? "oui" : "non") + '" style="margin:0 0 14px">' + u.icone(libre ? "check" : "calendar") + (libre ? "Libre dès maintenant" : "Libre à partir du " + u.dateLongue(bien.libreLe)) + "</p>";
+    var min = bien.libreLe && bien.libreLe > u.aujourdhui() ? bien.libreLe : u.aujourdhui();
     h += '<form id="form-longue" novalidate>' +
       '<div class="champ-resa"><label for="l-prenom">Votre prénom</label><input id="l-prenom" autocomplete="given-name" required></div>' +
-      '<div class="champ-resa"><label for="l-date">Emménagement souhaité</label><input id="l-date" type="date" min="' + (bien.libreLe && bien.libreLe > u.aujourdhui() ? bien.libreLe : u.aujourdhui()) + '"></div>' +
-      '<div class="champ-resa"><label for="l-duree">Durée envisagée</label><select id="l-duree"><option>1 an</option><option>2 ans</option><option>3 ans ou plus</option><option>Je ne sais pas encore</option></select></div>' +
-      '<div class="champ-resa"><label for="l-visite">Visite</label><select id="l-visite"><option>Sur place à Lomé</option><option>En vidéo sur WhatsApp</option></select></div>' +
-      '<button class="btn btn-wa btn-large" type="submit">' + u.icone("message") + "Demander une visite</button>" +
+      '<div class="champ-resa"><label for="l-date">Arrivée souhaitée</label><input id="l-date" type="date" min="' + min + '" value="' + (arriveeLongue >= min ? arriveeLongue : "") + '"></div>' +
+      '<div class="champ-resa"><label for="l-duree">Durée</label><select id="l-duree">' + [1, 2, 3, 6, 12].map(function (m) {
+        return '<option value="' + m + '"' + (m === etat.mois ? " selected" : "") + ">" + m + " mois" + (m === 12 ? " et plus" : "") + "</option>";
+      }).join("") + "</select></div>" +
+      '<div class="champ-resa"><label for="l-visite">Visite</label><select id="l-visite"><option>Pas nécessaire</option><option>Sur place à Lomé</option><option>En vidéo sur WhatsApp</option></select></div>' +
+      '<button class="btn btn-wa btn-large" type="submit">' + u.icone("message") + "Demander le prix sur WhatsApp</button>" +
       '<p class="erreur" id="l-erreur" role="alert" hidden>Indiquez votre prénom pour envoyer la demande.</p></form>';
     h += '<p class="rassure-mini">Votre demande part sur WhatsApp. Rien n\'est enregistré sur ce site.</p>';
     return h;
@@ -201,8 +189,8 @@
   function rendreResa() {
     var h = "";
     if (aCourte && aLongue) {
-      h += '<div class="onglets" role="tablist"><button type="button" role="tab" data-offre="courte" aria-selected="' + (etat.offre === "courte") + '">Séjour meublé</button>' +
-        '<button type="button" role="tab" data-offre="longue" aria-selected="' + (etat.offre === "longue") + '">À l\'année</button></div>';
+      h += '<div class="onglets" role="tablist"><button type="button" role="tab" data-offre="courte" aria-selected="' + (etat.offre === "courte") + '">Court séjour</button>' +
+        '<button type="button" role="tab" data-offre="longue" aria-selected="' + (etat.offre === "longue") + '">Long séjour</button></div>';
     }
     h += etat.offre === "courte" ? htmlCourte() : htmlLongue();
     zone.innerHTML = h;
@@ -234,14 +222,12 @@
       ouvrirDates();
       return;
     }
-    var d = u.devis(bien, etat.debut, etat.fin);
     var prenom = (document.getElementById("prenom").value || "").trim();
     var texte = "Bonjour" + (prenom ? ", je suis " + prenom : "") + ".\n" +
-      "Je souhaite réserver « " + bien.nom + " » (" + bien.type + ") à Adidogomé :\n" +
-      "Arrivée : " + u.dateLongue(etat.debut) + "\nDépart : " + u.dateLongue(etat.fin) + " (" + d.nuits + " nuits)\n" +
+      "Je souhaite réserver l'" + bien.nom + " (" + bien.type + ") à Adidogomé, en court séjour :\n" +
+      "Arrivée : " + u.dateLongue(etat.debut) + "\nDépart : " + u.dateLongue(etat.fin) + " (" + u.nuits(etat.debut, etat.fin) + " nuits)\n" +
       "Voyageurs : " + etat.voyageurs + "\n" +
-      "Total affiché sur le site : " + u.fcfa(d.total) + " (" + u.euros(d.total) + ")\n" +
-      "Est-ce bien disponible ?";
+      "Est-ce disponible, et quel est le prix ?";
     ouvrirLien(u.lienWhatsApp(texte));
   }
 
@@ -251,12 +237,13 @@
     if (!prenom) { err.hidden = false; document.getElementById("l-prenom").focus(); return; }
     err.hidden = true;
     var date = document.getElementById("l-date").value;
+    var duree = document.getElementById("l-duree");
     var texte = "Bonjour, je suis " + prenom + ".\n" +
-      "Je suis intéressé(e) par la location à l'année de « " + bien.nom + " » (" + bien.type + ", " + u.fcfa(p.loyer) + " par mois) à Adidogomé.\n" +
-      (date ? "Emménagement souhaité : " + u.dateLongue(date) + "\n" : "") +
-      "Durée envisagée : " + document.getElementById("l-duree").value + "\n" +
+      "Je suis intéressé(e) par un long séjour dans l'" + bien.nom + " (" + bien.type + ") à Adidogomé.\n" +
+      (date ? "Arrivée souhaitée : " + u.dateLongue(date) + "\n" : "") +
+      "Durée : " + duree.options[duree.selectedIndex].text + "\n" +
       "Visite : " + document.getElementById("l-visite").value + "\n" +
-      "Quand pourrions-nous organiser la visite ?";
+      "Est-ce disponible, et quel est le prix ?";
     ouvrirLien(u.lienWhatsApp(texte));
   }
 
@@ -264,15 +251,12 @@
   function rendreBarre() {
     var barre = document.getElementById("barre-mobile"), info;
     if (etat.offre === "courte" && etat.debut && etat.fin) {
-      var d = u.devis(bien, etat.debut, etat.fin);
-      info = "<strong>" + u.fcfa(d.total) + "</strong><br>" + u.dateCourte(etat.debut) + " → " + u.dateCourte(etat.fin) + " · " + d.nuits + " nuits";
-    } else if (etat.offre === "courte") {
-      info = "<strong>" + u.fcfa(p.nuit) + "</strong> / nuit<br><span class=\"note\">" + u.euros(p.nuit) + "</span>";
+      info = "<strong>Prix sur demande</strong><br>" + u.dateCourte(etat.debut) + " → " + u.dateCourte(etat.fin) + " · " + u.nuits(etat.debut, etat.fin) + " nuits";
     } else {
-      info = "<strong>" + u.fcfa(p.loyer) + "</strong> / mois<br><span class=\"note\">Location à l'année</span>";
+      info = "<strong>Prix sur demande</strong><br><span class=\"note\">" + (etat.offre === "courte" ? "Court séjour dès " + S.minCourt + " jours" : "Long séjour dès " + S.minLong + " mois") + "</span>";
     }
     barre.innerHTML = '<div class="info">' + info + '</div><button class="btn btn-principal" type="button">' +
-      (etat.offre === "courte" ? (etat.debut && etat.fin ? "Réserver" : "Choisir les dates") : "Demander une visite") + "</button>";
+      (etat.offre === "courte" ? (etat.debut && etat.fin ? "Demander le prix" : "Choisir les dates") : "Demander le prix") + "</button>";
     barre.querySelector("button").onclick = function () {
       if (etat.offre === "courte" && !(etat.debut && etat.fin)) ouvrirDates();
       else if (etat.offre === "courte") envoyerCourte();

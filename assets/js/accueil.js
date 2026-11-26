@@ -3,33 +3,28 @@
   var S = window.SITE, B = window.BIENS, u = window.U;
   u.initPage();
 
-  var etat = { filtre: "tous", mode: "courte", arrivee: "", depart: "", voyageurs: 0, emmenagement: "", chambres: 0, cherche: false };
+  var etat = { filtre: "tous", mode: "courte", arrivee: "", depart: "", voyageurs: 0, emmenagement: "", mois: 1, chambres: 0, cherche: false };
   var grille = document.getElementById("grille-biens");
 
   /* ---------- Cartes de logements ---------- */
   function carte(b) {
-    var p = u.prixDepart(b);
     var badges = '<div class="badges">' +
-      (b.offres.indexOf("courte") > -1 ? '<span class="badge">Séjour meublé</span>' : "") +
-      (b.offres.indexOf("longue") > -1 ? '<span class="badge badge-longue">À l\'année</span>' : "") + "</div>";
+      (b.offres.indexOf("courte") > -1 ? '<span class="badge">Court séjour</span>' : "") +
+      (b.offres.indexOf("longue") > -1 ? '<span class="badge badge-longue">Long séjour</span>' : "") + "</div>";
     var params = [];
     var dispo = "";
     if (etat.cherche && etat.mode === "courte" && etat.arrivee && etat.depart) {
       params.push("arrivee=" + etat.arrivee, "depart=" + etat.depart);
-      var d = u.devis(b, etat.arrivee, etat.depart);
-      dispo = '<div class="dispo oui">' + u.icone("check") + "Libre · " + u.fcfa(d.total) + " pour " + d.nuits + " nuits</div>";
+      dispo = '<div class="dispo oui">' + u.icone("check") + "Libre pour " + u.nuits(etat.arrivee, etat.depart) + " jours</div>";
     }
     if (etat.cherche && etat.mode === "courte" && etat.voyageurs) params.push("voyageurs=" + etat.voyageurs);
-    if (etat.filtre === "longue") params.push("offre=longue");
+    if (etat.filtre === "longue" && !(etat.cherche && etat.mode === "longue")) params.push("offre=longue");
     if (etat.cherche && etat.mode === "longue") {
-      dispo = !b.libreLe || b.libreLe <= (etat.emmenagement || u.aujourdhui())
-        ? '<div class="dispo oui">' + u.icone("check") + "Libre à cette date</div>"
-        : '<div class="dispo non">' + u.icone("calendar") + "Libre à partir du " + u.dateLongue(b.libreLe) + "</div>";
+      params.push("offre=longue");
+      if (etat.emmenagement) params.push("arrivee=" + etat.emmenagement, "mois=" + etat.mois);
+      dispo = '<div class="dispo oui">' + u.icone("check") + "Libre pour " + etat.mois + " mois" + (etat.mois >= 12 ? " et plus" : "") + "</div>";
     }
-    var lignePrix = '<p class="prix-ligne">' + (p.unite === "nuit" ? "À partir de " : "") + "<strong>" + u.fcfa(p.montant) + "</strong> / " + p.unite + ' <span class="eur">' + u.euros(p.montant) + "</span></p>";
-    if (b.prix.loyer && etat.filtre === "longue") {
-      lignePrix = '<p class="prix-ligne">Loyer <strong>' + u.fcfa(b.prix.loyer) + "</strong> / mois <span class=\"eur\">" + u.euros(b.prix.loyer) + "</span></p>";
-    }
+    var lignePrix = '<p class="prix-ligne"><strong>Prix sur demande</strong> · sur WhatsApp</p>';
     var meta = [b.chambres + " chambre" + (b.chambres > 1 ? "s" : ""), b.etage, b.surface ? b.surface + " m²" : "", b.voyageurs + " pers. max"].filter(Boolean).join(" · ");
     return '<a class="carte-bien" href="appartement.html?id=' + encodeURIComponent(b.id) + (params.length ? "&" + params.join("&") : "") + '">' +
       '<div class="media">' + u.visuel(b, 0, b.nom, 'sizes="(min-width: 1000px) 30vw, (min-width: 640px) 45vw, 100vw"') + badges + "</div>" +
@@ -47,6 +42,8 @@
       } else {
         if (b.offres.indexOf("longue") < 0) return false;
         if (b.chambres < etat.chambres) return false;
+        if (b.libreLe && etat.emmenagement && b.libreLe > etat.emmenagement) return false;
+        if (etat.emmenagement && !u.periodeLibre(b, etat.emmenagement, u.ajouterJours(etat.emmenagement, 30 * etat.mois))) return false;
       }
       return true;
     });
@@ -69,8 +66,8 @@
   arr.min = dep.min = emm.min = u.aujourdhui();
   arr.addEventListener("change", function () {
     if (!arr.value) return;
-    dep.min = u.ajouterJours(arr.value, 1);
-    if (!dep.value || dep.value <= arr.value) dep.value = u.ajouterJours(arr.value, 3);
+    dep.min = u.ajouterJours(arr.value, S.minCourt);
+    if (!dep.value || u.nuits(arr.value, dep.value) < S.minCourt) dep.value = u.ajouterJours(arr.value, Math.max(3, S.minCourt));
   });
   form.querySelectorAll("[data-mode]").forEach(function (o) {
     o.addEventListener("click", function () {
@@ -85,15 +82,15 @@
     var resume = document.getElementById("resume-recherche");
     if (etat.mode === "courte") {
       etat.arrivee = arr.value; etat.depart = dep.value;
-      if (etat.arrivee && etat.depart && etat.depart <= etat.arrivee) { etat.depart = u.ajouterJours(etat.arrivee, 1); dep.value = etat.depart; }
+      if (etat.arrivee && etat.depart && u.nuits(etat.arrivee, etat.depart) < S.minCourt) { etat.depart = u.ajouterJours(etat.arrivee, S.minCourt); dep.value = etat.depart; }
       etat.voyageurs = +document.getElementById("r-voy").value;
       resume.textContent = etat.arrivee && etat.depart
         ? "Logements libres du " + u.dateLongue(etat.arrivee) + " au " + u.dateLongue(etat.depart) + ", pour " + etat.voyageurs + " voyageur" + (etat.voyageurs > 1 ? "s" : "") + "."
-        : "Logements pour " + etat.voyageurs + " voyageur" + (etat.voyageurs > 1 ? "s" : "") + ". Ajoutez vos dates pour voir le prix total.";
+        : "Logements pour " + etat.voyageurs + " voyageur" + (etat.voyageurs > 1 ? "s" : "") + ". Ajoutez vos dates pour voir ce qui est libre.";
       choisirFiltre("courte");
     } else {
-      etat.emmenagement = emm.value; etat.chambres = +document.getElementById("r-ch").value;
-      resume.textContent = "Logements à l'année" + (etat.emmenagement ? " pour un emménagement à partir du " + u.dateLongue(etat.emmenagement) : "") + ".";
+      etat.emmenagement = emm.value; etat.mois = +document.getElementById("r-duree").value; etat.chambres = +document.getElementById("r-ch").value;
+      resume.textContent = "Long séjour de " + etat.mois + " mois" + (etat.mois >= 12 ? " et plus" : "") + (etat.emmenagement ? ", arrivée le " + u.dateLongue(etat.emmenagement) : "") + ".";
       choisirFiltre("longue");
     }
     document.getElementById("logements").scrollIntoView();
@@ -113,13 +110,15 @@
 
   /* ---------- Quartier ---------- */
   document.getElementById("reperes").innerHTML = S.reperes.map(function (r) {
-    return "<li>" + u.icone(r.icone) + "<div>" + u.esc(r.nom) + "</div>" + (r.trajet ? "<span>" + u.esc(r.trajet) + "</span>" : "") + "</li>";
+    return "<li>" + u.icone(r.icone) + "<div>" + u.esc(r.nom) + "</div><span>" + u.icone("voiture") + u.esc(u.trajet(r.lat, r.lon)) + "</span></li>";
   }).join("");
+  var im = S.immeuble;
+  document.getElementById("lien-itineraire").href = "https://www.google.com/maps/dir/?api=1&destination=" + im.lat + "," + im.lon;
   // La carte n'est chargée qu'à la demande : page plus légère sur une connexion lente.
   document.getElementById("btn-carte").addEventListener("click", function () {
-    var c = S.carte, d = 0.02;
-    var bbox = [c.lon - d * 1.6, c.lat - d, c.lon + d * 1.6, c.lat + d].join(",");
-    document.getElementById("carte-geo").innerHTML = '<iframe title="Carte du quartier d\'Adidogomé" loading="lazy" src="https://www.openstreetmap.org/export/embed.html?bbox=' + bbox + '&layer=mapnik"></iframe>';
+    var d = 0.012;
+    var bbox = [im.lon - d * 1.6, im.lat - d, im.lon + d * 1.6, im.lat + d].join(",");
+    document.getElementById("carte-geo").innerHTML = '<iframe title="Carte : position de l\'immeuble à Adidogomé" loading="lazy" src="https://www.openstreetmap.org/export/embed.html?bbox=' + bbox + '&layer=mapnik&marker=' + im.lat + "," + im.lon + '"></iframe>';
   });
 
   /* ---------- Avis (uniquement des avis réels) ---------- */
@@ -144,9 +143,9 @@
   ld.type = "application/ld+json";
   ld.textContent = JSON.stringify({
     "@context": "https://schema.org", "@type": "LodgingBusiness", name: S.nom, description: S.accroche,
-    telephone: S.telephoneAffiche, email: S.email, priceRange: "FCFA",
+    telephone: S.telephoneAffiche, email: S.email,
     address: { "@type": "PostalAddress", addressLocality: S.ville, addressRegion: "Maritime", addressCountry: "TG", streetAddress: S.quartier },
-    geo: { "@type": "GeoCoordinates", latitude: S.carte.lat, longitude: S.carte.lon },
+    geo: { "@type": "GeoCoordinates", latitude: S.immeuble.lat, longitude: S.immeuble.lon },
     checkinTime: S.arrivee.replace("h", ":"), checkoutTime: S.depart.replace("h", ":")
   });
   if (!S.demo) document.head.appendChild(ld);

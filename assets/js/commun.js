@@ -37,7 +37,8 @@
     balcon: '<path d="M4 21V11a8 8 0 0 1 16 0v10M2 21h20M8 21v-6M12 21v-6M16 21v-6"/>',
     star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8"/>',
-    video: '<path d="m22 8-6 4 6 4V8z"/><rect x="2" y="6" width="14" height="12" rx="2"/>'
+    video: '<path d="m22 8-6 4 6 4V8z"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+    ascenseur: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="m9 8 3-3 3 3M9 16l3 3 3-3"/>'
   };
   function icone(nom, cls) {
     return '<svg class="ic ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (P[nom] || P.check) + '</svg>';
@@ -60,16 +61,11 @@
     "terrasse": { t: "Terrasse meublée", i: "balcon" },
     "baignoire": { t: "Baignoire", i: "bath" },
     "placards": { t: "Placards intégrés", i: "home" },
-    "salle-manger": { t: "Salle à manger 6 places", i: "users" }
+    "salle-manger": { t: "Salle à manger 6 places", i: "users" },
+    "ascenseur": { t: "Ascenseur dans l'immeuble", i: "ascenseur" }
   };
 
   /* ---------- Formats ---------- */
-  function fcfa(n) {
-    return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " FCFA";
-  }
-  function euros(n) {
-    return "≈ " + Math.round(n / S.tauxEuro).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €";
-  }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -98,27 +94,15 @@
     return true;
   }
 
-  /* ---------- Prix courte durée ----------
-   * Moins de 7 nuits : tarif nuit. 7 à 27 nuits : tarif semaine ramené à la nuit.
-   * 28 nuits et plus : tarif mois ramené à la nuit (base 30 jours). */
-  function devis(bien, a, b) {
-    var n = nuits(a, b), p = bien.prix, parNuit, formule;
-    if (n >= 28 && p.mois) { parNuit = p.mois / 30; formule = "Tarif mensuel"; }
-    else if (n >= 7 && p.semaine) { parNuit = p.semaine / 7; formule = "Tarif semaine"; }
-    else { parNuit = p.nuit; formule = "Tarif nuit"; }
-    var hebergement = Math.round(parNuit * n);
-    var menage = p.menage || 0;
-    var total = hebergement + menage;
-    return {
-      nuits: n, parNuit: parNuit, formule: formule, hebergement: hebergement, menage: menage, total: total,
-      economie: Math.max(0, Math.round(p.nuit * n - hebergement)),
-      acompte: Math.round(total * S.acomptePourcent / 100)
-    };
-  }
-
-  function prixDepart(bien) {
-    if (bien.offres.indexOf("courte") > -1 && bien.prix.nuit) return { montant: bien.prix.nuit, unite: "nuit" };
-    return { montant: bien.prix.loyer, unite: "mois" };
+  /* ---------- Trajet en voiture depuis l'immeuble ----------
+   * Estimation sans GPS : distance à vol d'oiseau × 1,4 pour suivre les routes, à 25 km/h de moyenne
+   * (circulation de Lomé), arrondie à 5 minutes. */
+  function trajet(lat, lon) {
+    var o = S.immeuble, r = Math.PI / 180;
+    var dx = (lon - o.lon) * r * Math.cos((lat + o.lat) / 2 * r), dy = (lat - o.lat) * r;
+    var km = Math.max(1, Math.round(Math.sqrt(dx * dx + dy * dy) * 6371 * 1.4));
+    var min = Math.max(5, Math.round(km / 25 * 60 / 5) * 5);
+    return "≈ " + km + " km · " + min + " min en voiture";
   }
 
   /* ---------- WhatsApp ---------- */
@@ -159,9 +143,9 @@
     this.rendre();
   }
   Calendrier.prototype.choisir = function (j) {
-    var min = this.bien.minNuits || 1;
+    var min = S.minCourt || 1;
     if (!this.debut || this.fin || j <= this.debut) { this.debut = j; this.fin = null; this.message = "Choisissez maintenant la date de départ."; }
-    else if (nuits(this.debut, j) < min) { this.message = "Minimum " + min + " nuits pour ce logement."; }
+    else if (nuits(this.debut, j) < min) { this.message = "Court séjour : " + min + " jours minimum."; }
     else if (!periodeLibre(this.bien, this.debut, j)) { this.debut = j; this.fin = null; this.message = "Cette période chevauche une réservation. Nouvelle arrivée choisie."; }
     else { this.fin = j; this.message = nuits(this.debut, j) + " nuits sélectionnées."; }
     this.rendre();
@@ -207,7 +191,7 @@
     document.querySelectorAll("[data-site-nom]").forEach(function (e) { e.textContent = S.nom; });
     document.querySelectorAll("[data-annee]").forEach(function (e) { e.textContent = new Date().getFullYear(); });
     document.querySelectorAll("[data-tel]").forEach(function (e) { e.textContent = S.telephoneAffiche; e.href = "tel:+" + S.whatsapp; });
-    document.querySelectorAll("[data-email]").forEach(function (e) { e.textContent = S.email; e.href = "mailto:" + S.email; });
+    document.querySelectorAll("[data-email]").forEach(function (e) { if (!S.email) { (e.closest("li") || e).hidden = true; return; } e.textContent = S.email; e.href = "mailto:" + S.email; });
     document.querySelectorAll("[data-wa]").forEach(function (e) {
       e.href = lienWhatsApp(e.dataset.wa || ("Bonjour, je vous contacte depuis le site " + S.nom + "."));
       e.target = "_blank"; e.rel = "noopener";
@@ -217,7 +201,7 @@
     if (S.demo) {
       var b = document.createElement("div");
       b.className = "bandeau-demo";
-      b.innerHTML = "Version de travail : les prix et les coordonnées sont provisoires, à valider avant la mise en ligne.";
+      b.innerHTML = "Version de travail : contenu à valider avant la mise en ligne.";
       document.body.prepend(b);
     }
 
@@ -240,9 +224,9 @@
   }
 
   window.U = {
-    icone: icone, EQUIPEMENTS: EQUIPEMENTS, fcfa: fcfa, euros: euros, esc: esc,
+    icone: icone, EQUIPEMENTS: EQUIPEMENTS, esc: esc, trajet: trajet,
     iso: iso, ajouterJours: ajouterJours, nuits: nuits, aujourdhui: aujourdhui, dateLongue: dateLongue, dateCourte: dateCourte,
-    nuitOccupee: nuitOccupee, periodeLibre: periodeLibre, devis: devis, prixDepart: prixDepart,
+    nuitOccupee: nuitOccupee, periodeLibre: periodeLibre,
     lienWhatsApp: lienWhatsApp, visuel: visuel, Calendrier: Calendrier, initPage: initPage
   };
 })();
